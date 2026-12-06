@@ -1,56 +1,66 @@
-// 1시간마다 실행: Tuya(스마트라이프) 5개 기기 + 창원 날씨 -> Firestore 저장
+// 매시간 실행: Tuya 기기 + 창원 날씨 -> Firestore 저장, 기준 초과 시 텔레그램 알림
 import { TuyaContext } from "@tuya/tuya-connector-nodejs";
 import admin from "firebase-admin";
 
-const DEVICES = JSON.parse(process.env.DEVICES);        // [{"id":"xxx","name":"거실"}, ...]
-const LAT = process.env.LAT || "35.22";                 // 회성동 근처 (필요시 수정)
-const LON = process.env.LON || "128.57";
+const DEVICES = JSON.parse(process.env.DEVICES);
+const LAT = process.env.LAT || "35.22", LON = process.env.LON || "128.57";
+const LIM = JSON.parse(process.env.ALERTS || "{}");   // 예: {"tHigh":30,"tLow":5,"hHigh":75,"battLow":20}
 
 admin.initializeApp({ credential: admin.credential.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT)) });
 const db = admin.firestore();
-
-const tuya = new TuyaContext({
-  baseUrl: process.env.TUYA_BASE_URL || "https://openapi.tuyaus.com", // 한국은 보통 중국/싱가폴/미국 중 계정 데이터센터에 맞춤
-  accessKey: process.env.TUYA_ACCESS_ID,
-  secretKey: process.env.TUYA_ACCESS_SECRET,
-});
-
-const num = (arr, codes) => arr.find(s => codes.includes(s.code))?.value;
+const tuya = new TuyaContext({ baseUrl: process.env.TUYA_BASE_URL || "https://openapi.tuyaus.com",
+  accessKey: process.env.TUYA_ACCESS_ID, secretKey: process.env.TUYA_ACCESS_SECRET });
+const num = (a, codes) => a.find(s => codes.includes(s.code))?.value;
 
 async function readDevice(d) {
-  // 신형(iot-03) 경로를 먼저 시도하고, 안 되면 구형 경로로 재시도
   const paths = [`/v1.0/iot-03/devices/${d.id}/status`, `/v1.0/devices/${d.id}/status`, `/v2.0/cloud/thing/${d.id}/shadow/properties`];
   for (const path of paths) {
     try {
       const r = await tuya.request({ path, method: "GET" });
-      if (!r.success) { console.error(d.name, path, "code:", r.code, "msg:", r.msg); continue; }
+      if (!r.success) { console.error(d.name, path, r.code, r.msg); continue; }
       const list = Array.isArray(r.result) ? r.result : (r.result?.properties ?? []);
-      console.log(d.name, path, "->", JSON.stringify(list));   // 실제 코드명 확인용
-      if (!list.length) continue;                              // 빈 응답이면 다음 경로 시도
+      console.log(d.name, path, "->", JSON.stringify(list));
+      if (!list.length) continue;
       const t = num(list, ["va_temperature", "temp_current", "temperature"]);
       const h = num(list, ["va_humidity", "humidity_value", "humidity"]);
-      // 대부분 0.1 단위 정수로 옴 (예: 235 -> 23.5). 기기별로 다르면 /10 조정
-      return { name: d.name, t: t == null ? null : t / 10, h: h ?? null };
+      const b = num(list, ["battery_percentage"]);
+      return { name: d.name, t: t == null ? null : t / 10, h: h ?? null, b: typeof b === "number" ? b : null };
     } catch (e) { console.error(d.name, path, e.message); }
   }
-  return { name: d.name, t: null, h: null };
+  return { name: d.name, t: null, h: null, b: null };
 }
 
 async function readWeather() {
-  const u = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FSeoul`;
-  const j = await (await fetch(u)).json();
+  const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FSeoul`)).json();
   return { t: j.current.temperature_2m, h: j.current.relative_humidity_2m };
 }
 
 const now = new Date();
-const kst = new Date(now.getTime() + 9 * 3600e3).toISOString().slice(0, 13); // 예: 2026-12-06T14
+const key = new Date(now.getTime() + 9 * 3600e3).toISOString().slice(0, 13);
 const devices = await Promise.all(DEVICES.map(readDevice));
 const weather = await readWeather();
 if (devices.every(d => d.t == null && d.h == null)) { console.error("모든 기기 값이 비어 있어 저장하지 않습니다."); process.exit(1); }
 
-await db.collection("readings").doc(kst).set({
-  ts: admin.firestore.Timestamp.fromDate(now),
-  devices: Object.fromEntries(devices.map((d, i) => [`d${i}`, d])),
-  weather,
-});
-console.log("saved", kst, JSON.stringify({ devices, weather }));
+// 기준 초과 감지: 이번에 새로 생긴 문제만 알림 (같은 문제로 매시간 반복 알림 방지)
+const probs = new Map();
+for (const d of devices) {
+  if (d.t == null) { probs.set(`${d.name}|off`, `${d.name}: 값이 안 읽혀요 (오프라인?)`); continue; }
+  if (LIM.tHigh != null && d.t >= LIM.tHigh) probs.set(`${d.name}|tH`, `${d.name}: 온도 높음 ${d.t}°`);
+  if (LIM.tLow != null && d.t <= LIM.tLow) probs.set(`${d.name}|tL`, `${d.name}: 온도 낮음 ${d.t}°`);
+  if (LIM.hHigh != null && d.h != null && d.h >= LIM.hHigh) probs.set(`${d.name}|hH`, `${d.name}: 습도 높음 ${d.h}%`);
+  if (LIM.battLow != null && d.b != null && d.b <= LIM.battLow) probs.set(`${d.name}|bL`, `${d.name}: 배터리 ${d.b}%`);
+}
+const prev = await db.collection("readings").orderBy("ts", "desc").limit(1).get();
+const prevKeys = new Set(prev.docs[0]?.data().alerts ?? []);
+const fresh = [...probs].filter(([k]) => !prevKeys.has(k)).map(([, m]) => m);
+
+await db.collection("readings").doc(key).set({ ts: admin.firestore.Timestamp.fromDate(now),
+  devices: Object.fromEntries(devices.map((d, i) => [`d${i}`, d])), weather, alerts: [...probs.keys()] });
+console.log("saved", key);
+
+const { TELEGRAM_BOT_TOKEN: tk, TELEGRAM_CHAT_ID: chat } = process.env;
+if (fresh.length && tk && chat) {
+  const r = await fetch(`https://api.telegram.org/bot${tk}/sendMessage`, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chat, text: "🌡️ 온습도 알림\n" + fresh.join("\n") }) });
+  console.log("telegram", r.status);
+}
