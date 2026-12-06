@@ -19,14 +19,16 @@ const num = (arr, codes) => arr.find(s => codes.includes(s.code))?.value;
 
 async function readDevice(d) {
   // 신형(iot-03) 경로를 먼저 시도하고, 안 되면 구형 경로로 재시도
-  const paths = [`/v1.0/iot-03/devices/${d.id}/status`, `/v1.0/devices/${d.id}/status`];
+  const paths = [`/v1.0/iot-03/devices/${d.id}/status`, `/v1.0/devices/${d.id}/status`, `/v2.0/cloud/thing/${d.id}/shadow/properties`];
   for (const path of paths) {
     try {
       const r = await tuya.request({ path, method: "GET" });
       if (!r.success) { console.error(d.name, path, "code:", r.code, "msg:", r.msg); continue; }
-      console.log(d.name, "status:", JSON.stringify(r.result));   // 실제 코드명 확인용
-      const t = num(r.result, ["va_temperature", "temp_current"]);
-      const h = num(r.result, ["va_humidity", "humidity_value"]);
+      const list = Array.isArray(r.result) ? r.result : (r.result?.properties ?? []);
+      console.log(d.name, path, "->", JSON.stringify(list));   // 실제 코드명 확인용
+      if (!list.length) continue;                              // 빈 응답이면 다음 경로 시도
+      const t = num(list, ["va_temperature", "temp_current", "temperature"]);
+      const h = num(list, ["va_humidity", "humidity_value", "humidity"]);
       // 대부분 0.1 단위 정수로 옴 (예: 235 -> 23.5). 기기별로 다르면 /10 조정
       return { name: d.name, t: t == null ? null : t / 10, h: h ?? null };
     } catch (e) { console.error(d.name, path, e.message); }
