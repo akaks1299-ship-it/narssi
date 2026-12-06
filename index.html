@@ -44,7 +44,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
 import { getFirestore, collection, query, where, orderBy, limit, getDocs, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 // ▼ 기존에 쓰던 firebaseConfig 줄을 그대로 붙여넣으세요
-const firebaseConfig = { apiKey:"", authDomain:"", projectId:"" };
+const firebaseConfig = { apiKey:"AIzaSyArvyQZ8f3vOV6gE38QDSQrX_yvdN8Doio", authDomain:"narssi-24fee.firebaseapp.com", projectId:"narssi-24fee" };
 
 const $ = id => document.getElementById(id), msg = t => $("msg").textContent = t;
 let db; try { db = getFirestore(initializeApp(firebaseConfig)); } catch (e) { msg("Firebase 설정 오류: firebaseConfig를 채워주세요"); }
