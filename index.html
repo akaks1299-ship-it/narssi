@@ -41,14 +41,14 @@ button:focus-visible,.room:focus-visible{outline:2px solid var(--out);outline-of
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { getFirestore, collection, query, where, orderBy, getDocs, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { getFirestore, collection, query, where, orderBy, limit, getDocs, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 // ▼ 기존에 쓰던 firebaseConfig 줄을 그대로 붙여넣으세요
 const firebaseConfig = { apiKey:"", authDomain:"", projectId:"" };
 
 const $ = id => document.getElementById(id), msg = t => $("msg").textContent = t;
 let db; try { db = getFirestore(initializeApp(firebaseConfig)); } catch (e) { msg("Firebase 설정 오류: firebaseConfig를 채워주세요"); }
-let days = 1, metric = "t", rows = [], chart; const hidden = new Set();
+let days = 1, metric = "t", rows = [], latest = null, chart; const hidden = new Set();
 const COLORS = ["#e4572e","#f3a712","#29a587","#7b61c4","#d6457f"];
 const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -59,10 +59,15 @@ const seg = (el, items, cur, cb) => { el.innerHTML = ""; items.forEach(([k, l]) 
 async function load() {
   render(); if (!db) return; msg("불러오는 중...");
   try {
+    // 선택한 기간과 상관없이 가장 최근 기록 1건을 따로 읽어 상단에 항상 표시
+    const ls = await getDocs(query(collection(db, "readings"), orderBy("ts", "desc"), limit(1)));
+    latest = ls.empty ? null : ls.docs[0].data();
     const from = Timestamp.fromMillis(Date.now() - days * 86400e3);
     const snap = await getDocs(query(collection(db, "readings"), where("ts", ">=", from), orderBy("ts")));
     rows = snap.docs.map(d => d.data());
-    msg(rows.length ? "" : "아직 저장된 기록이 없어요. GitHub Actions에서 collect를 실행해 보세요.");
+    if (rows.length) msg("");
+    else if (latest) { const t = latest.ts.toDate(); msg(`이 기간에는 기록이 없어요. 마지막 저장은 ${t.getMonth()+1}/${t.getDate()} ${t.getHours()}시예요. 자동 저장이 멈췄다면 GitHub Actions의 collect를 확인해 보세요.`); }
+    else msg("아직 저장된 기록이 없어요. GitHub Actions에서 collect를 실행해 보세요.");
   } catch (e) { msg("불러오기 실패: " + e.message); }
   render();
 }
@@ -70,8 +75,8 @@ async function load() {
 function render() {
   seg($("range"), [[1,"24시간"],[7,"7일"],[30,"30일"],[365,"1년"]], days, k => { days = k; load(); });
   seg($("metric"), [["t","온도"],["h","습도"]], metric, k => metric = k);
-  if (!rows.length) return;
-  const last = rows[rows.length - 1], w = last.weather, keys = Object.keys(last.devices);
+  const last = latest; if (!last) return;
+  const w = last.weather, keys = Object.keys(last.devices);
   $("ot").innerHTML = w.t.toFixed(1) + "<sup>°</sup>"; $("oh").textContent = w.h + "%";
   const lt = last.ts.toDate(); $("upd").textContent = `${lt.getMonth()+1}/${lt.getDate()} ${lt.getHours()}시 기록`;
   $("rooms").innerHTML = keys.map((k, i) => { const d = last.devices[k], dt = d.t == null ? null : d.t - w.t;
@@ -80,6 +85,7 @@ function render() {
     <span class="d">${dt == null ? "값 없음" : `<span class="chip">바깥보다 ${dt >= 0 ? "+" : ""}${dt.toFixed(1)}°</span>`}</span></div>`; }).join("");
   document.querySelectorAll(".room").forEach(el => { const f = () => { const k = el.dataset.k; hidden.has(k) ? hidden.delete(k) : hidden.add(k); render(); };
     el.onclick = f; el.onkeydown = e => (e.key === "Enter" || e.key === " ") && f(); });
+  if (!rows.length) { chart?.destroy(); chart = null; return; }
   const few = rows.length <= 48, pr = few ? 3 : 0;
   const labels = rows.map(r => { const t = r.ts.toDate(); return days <= 1 ? t.getHours() + "시" : `${t.getMonth()+1}/${t.getDate()}`; });
   const ds = keys.filter(k => !hidden.has(k)).map(k => ({ label: last.devices[k].name, data: rows.map(r => r.devices?.[k]?.[metric] ?? null),
