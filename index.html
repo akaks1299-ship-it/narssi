@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>온습도 기록</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;padding:12px;background:#f4f5f7;color:#222}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-bottom:12px}
+.card{background:#fff;border-radius:10px;padding:10px;box-shadow:0 1px 3px #0002}
+.card b{display:block;font-size:13px;color:#666}.card span{font-size:22px}.card small{color:#888}
+.bar{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+button{border:0;border-radius:16px;padding:6px 12px;background:#ddd}button.on{background:#2563eb;color:#fff}
+.box{background:#fff;border-radius:10px;padding:8px;height:60vh}
+</style></head><body>
+<div class="cards" id="cards"></div>
+<div class="bar" id="range"></div>
+<div class="bar" id="metric"></div>
+<div id="msg" style="padding:8px;color:#b45309"></div>
+<div class="box"><canvas id="c"></canvas></div>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getFirestore, collection, query, where, orderBy, getDocs, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+// ▼ Firebase 콘솔 > 프로젝트 설정 > 웹 앱의 firebaseConfig 로 교체
+const firebaseConfig = { apiKey:"", authDomain:"", projectId:"" };
+let db; const msg = t => document.getElementById("msg").textContent = t;
+try { db = getFirestore(initializeApp(firebaseConfig)); } catch (e) { msg("Firebase 설정 오류: firebaseConfig를 채워주세요 (" + e.message + ")"); }
+
+let days = 1, metric = "t", rows = [], chart;
+const COLORS = ["#ef4444","#f59e0b","#10b981","#8b5cf6","#ec4899","#111827"];
+
+const mk = (el, items, cur, cb) => { el.innerHTML = ""; items.forEach(([k, l]) => {
+  const b = document.createElement("button"); b.textContent = l; b.className = k === cur ? "on" : "";
+  b.onclick = () => { cb(k); draw(); }; el.append(b); }); };
+
+async function load() {
+  draw();
+  if (!db) return;
+  msg("불러오는 중...");
+  try {
+  const from = Timestamp.fromMillis(Date.now() - days * 86400e3);
+  const snap = await getDocs(query(collection(db, "readings"), where("ts", ">=", from), orderBy("ts")));
+  rows = snap.docs.map(d => d.data());
+  msg(rows.length ? "" : "아직 저장된 데이터가 없어요. GitHub Actions에서 collect를 수동 실행해 보세요.");
+  } catch (e) { msg("불러오기 실패: " + e.message); }
+  draw();
+}
+
+function draw() {
+  mk(document.getElementById("range"), [[1,"24시간"],[7,"7일"],[30,"30일"],[365,"1년"]], days, k => { days = k; load(); });
+  mk(document.getElementById("metric"), [["t","온도 ℃"],["h","습도 %"]], metric, k => metric = k);
+  if (!rows.length) return;
+  const last = rows[rows.length - 1], w = last.weather;
+  document.getElementById("cards").innerHTML =
+    Object.values(last.devices).map(d => `<div class="card"><b>${d.name}</b><span>${d.t ?? "-"}°</span> <small>${d.h ?? "-"}%</small>${
+      d.t != null && w ? `<br><small>외부 대비 ${(d.t - w.t) >= 0 ? "+" : ""}${(d.t - w.t).toFixed(1)}°</small>` : ""}</div>`).join("") +
+    `<div class="card"><b>창원 외부</b><span>${w.t}°</span> <small>${w.h}%</small></div>`;
+  const keys = Object.keys(last.devices);
+  const labels = rows.map(r => { const t = r.ts.toDate(); return days <= 1 ? t.getHours() + "시" : `${t.getMonth()+1}/${t.getDate()} ${t.getHours()}시`; });
+  const ds = keys.map((k, i) => ({ label: last.devices[k].name, data: rows.map(r => r.devices?.[k]?.[metric] ?? null), borderColor: COLORS[i], tension: .3, pointRadius: 0, spanGaps: true }));
+  ds.push({ label: "창원 외부", data: rows.map(r => r.weather?.[metric] ?? null), borderColor: "#2563eb", borderDash: [6,4], tension: .3, pointRadius: 0, spanGaps: true });
+  chart?.destroy();
+  chart = new Chart(document.getElementById("c"), { type: "line", data: { labels, datasets: ds }, options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false } } });
+}
+load();
+</script></body></html>

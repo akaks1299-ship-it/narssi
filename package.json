@@ -1,0 +1,9 @@
+{
+  "name": "templogger",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "@tuya/tuya-connector-nodejs": "^2.1.2",
+    "firebase-admin": "^12.0.0"
+  }
+}

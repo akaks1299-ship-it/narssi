@@ -1,0 +1,20 @@
+name: collect
+on:
+  schedule:
+    - cron: "5 * * * *"   # 매시 5분 (UTC 기준 매시간 = 한국도 매시간)
+  workflow_dispatch:       # 수동 실행 버튼
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install
+      - run: node collect.js
+        env:
+          TUYA_ACCESS_ID: ${{ secrets.TUYA_ACCESS_ID }}
+          TUYA_ACCESS_SECRET: ${{ secrets.TUYA_ACCESS_SECRET }}
+          TUYA_BASE_URL: ${{ secrets.TUYA_BASE_URL }}
+          DEVICES: ${{ secrets.DEVICES }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
