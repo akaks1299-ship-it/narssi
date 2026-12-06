@@ -22,7 +22,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/fireba
 import { getFirestore, collection, query, where, orderBy, getDocs, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
 // ▼ Firebase 콘솔 > 프로젝트 설정 > 웹 앱의 firebaseConfig 로 교체
-const firebaseConfig = { apiKey:"", authDomain:"", projectId:"" };
+const firebaseConfig = { apiKey:"AIzaSyArvyQZ8f3vOV6gE38QDSQrX_yvdN8Doio", authDomain:"narssi-24fee.firebaseapp.com", projectId:"narssi-24fee" };
 let db; const msg = t => document.getElementById("msg").textContent = t;
 try { db = getFirestore(initializeApp(firebaseConfig)); } catch (e) { msg("Firebase 설정 오류: firebaseConfig를 채워주세요 (" + e.message + ")"); }
 
