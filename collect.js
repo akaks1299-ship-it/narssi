@@ -18,17 +18,20 @@ const tuya = new TuyaContext({
 const num = (arr, codes) => arr.find(s => codes.includes(s.code))?.value;
 
 async function readDevice(d) {
-  try {
-    const r = await tuya.request({ path: `/v1.0/devices/${d.id}/status`, method: "GET" });
-    if (!r.success) throw new Error(r.msg);
-    const t = num(r.result, ["va_temperature", "temp_current"]);
-    const h = num(r.result, ["va_humidity", "humidity_value"]);
-    // 대부분 0.1 단위 정수로 옴 (예: 235 -> 23.5). 기기별로 다르면 SCALE 조정
-    return { name: d.name, t: t == null ? null : t / 10, h: h ?? null };
-  } catch (e) {
-    console.error(d.name, e.message);
-    return { name: d.name, t: null, h: null };
+  // 신형(iot-03) 경로를 먼저 시도하고, 안 되면 구형 경로로 재시도
+  const paths = [`/v1.0/iot-03/devices/${d.id}/status`, `/v1.0/devices/${d.id}/status`];
+  for (const path of paths) {
+    try {
+      const r = await tuya.request({ path, method: "GET" });
+      if (!r.success) { console.error(d.name, path, "code:", r.code, "msg:", r.msg); continue; }
+      console.log(d.name, "status:", JSON.stringify(r.result));   // 실제 코드명 확인용
+      const t = num(r.result, ["va_temperature", "temp_current"]);
+      const h = num(r.result, ["va_humidity", "humidity_value"]);
+      // 대부분 0.1 단위 정수로 옴 (예: 235 -> 23.5). 기기별로 다르면 /10 조정
+      return { name: d.name, t: t == null ? null : t / 10, h: h ?? null };
+    } catch (e) { console.error(d.name, path, e.message); }
   }
+  return { name: d.name, t: null, h: null };
 }
 
 async function readWeather() {
@@ -41,6 +44,7 @@ const now = new Date();
 const kst = new Date(now.getTime() + 9 * 3600e3).toISOString().slice(0, 13); // 예: 2026-12-06T14
 const devices = await Promise.all(DEVICES.map(readDevice));
 const weather = await readWeather();
+if (devices.every(d => d.t == null && d.h == null)) { console.error("모든 기기 값이 비어 있어 저장하지 않습니다."); process.exit(1); }
 
 await db.collection("readings").doc(kst).set({
   ts: admin.firestore.Timestamp.fromDate(now),
