@@ -1,7 +1,7 @@
 name: collect
 on:
   schedule:
-    - cron: "30 * * * *"   # 매시 17분 (정각 혼잡 시간대를 피함)
+    - cron: "5 * * * *"   # 매시 17분 (정각 혼잡 시간대를 피함)
   workflow_dispatch:
 jobs:
   run:
