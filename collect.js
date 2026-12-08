@@ -30,9 +30,18 @@ async function readDevice(d) {
   return { name: d.name, t: null, h: null, b: null };
 }
 
-async function readWeather() {
-  const j = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FSeoul`)).json();
-  return { t: j.current.temperature_2m, h: j.current.relative_humidity_2m };
+async function readWeather(retries = 3) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}&current=temperature_2m,relative_humidity_2m&timezone=Asia%2FSeoul`;
+  for (let i = 0; i < retries; i++) {
+    try {
+      const r = await fetch(url);
+      const j = await r.json();
+      if (j.current) return { t: j.current.temperature_2m, h: j.current.relative_humidity_2m };
+      console.error("weather bad response:", r.status, JSON.stringify(j).slice(0, 200));
+    } catch (e) { console.error("weather error:", e.message); }
+    await new Promise(res => setTimeout(res, 2000 * (i + 1)));
+  }
+  return { t: null, h: null }; // 날씨 실패해도 센서 데이터는 계속 저장
 }
 
 const now = new Date();
