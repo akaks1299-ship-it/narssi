@@ -31,6 +31,12 @@ main{max-width:980px;margin:0 auto;padding:20px 16px 40px}
 .seg button.on{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px #0003}
 .tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;color:var(--mute);font-size:14px}
 .tools input,.tool{background:var(--chip);color:var(--ink);border:0;border-radius:8px;padding:7px 10px;font:inherit;font-size:14px}
+.daynav{display:inline-flex;align-items:center;background:var(--chip);border-radius:10px;padding:3px}
+.daynav button{border:0;background:none;color:var(--ink);font:inherit;font-size:14px;line-height:1;padding:7px 9px;border-radius:8px;cursor:pointer}
+.daynav button:disabled{opacity:.3;cursor:default}
+#daylbl{min-width:92px;font-weight:600}
+#daylbl.today{color:var(--out)}
+.dt{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
 .box{background:var(--surface);border-radius:16px;padding:14px 10px 10px;height:min(62vh,460px)}
 table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px}
 th,td{padding:9px 6px;text-align:right;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:500}
@@ -43,7 +49,7 @@ button:focus-visible,.room:focus-visible{outline:2px solid var(--out);outline-of
 <div class="side"><b id="oh">-</b>습도<br><span id="upd"></span></div></section>
 <div id="msg"></div><section id="rooms"></section>
 <div class="ctl"><div class="seg" id="range"></div><div class="seg" id="metric"></div></div>
-<div class="tools"><input type="date" id="d1" aria-label="시작일"> ~ <input type="date" id="d2" aria-label="종료일"><button class="tool" id="csv">CSV 저장</button></div>
+<div class="tools"><div class="daynav" role="group" aria-label="날짜 이동"><button id="prev" type="button" aria-label="이전 날" title="이전 날">◀</button><button id="daylbl" type="button" title="오늘로 돌아가기">오늘</button><button id="next" type="button" aria-label="다음 날" title="다음 날" disabled>▶</button></div><span class="dt"><input type="date" id="d1" aria-label="시작일"> ~ <input type="date" id="d2" aria-label="종료일"></span><button class="tool" id="csv">CSV 저장</button></div>
 <div class="box"><canvas id="c"></canvas></div>
 <div id="stats"></div>
 <div id="records" class="tbl-wrap"></div>
@@ -55,7 +61,7 @@ import { firebaseConfig } from "./config.js";
 
 const $ = id => document.getElementById(id), msg = t => $("msg").textContent = t, P = n => String(n).padStart(2, "0");
 let db; try { db = getFirestore(initializeApp(firebaseConfig)); } catch (e) { msg("Firebase 설정 오류: config.js를 채워주세요"); }
-let days = 0, custom = false, metric = "t", rows = [], latest = null, chart; const hidden = new Set();
+let days = 0, custom = false, dayOffset = 0, metric = "t", rows = [], latest = null, chart; const hidden = new Set();
 const COLORS = ["#e4572e","#f3a712","#29a587","#7b61c4","#d6457f"], css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const COLOR_MAP = { d0: "#e4572e", d1: "#f3a712", d2: "#29a587", d3: "#7b61c4", d4: "#d6457f" };
 const colorOf = (k, i) => COLOR_MAP[k] ?? COLORS[i % 5];
@@ -73,7 +79,7 @@ async function load() {
     latest = ls.empty ? null : ls.docs[0].data();
     const nd = new Date();
     let a = Date.now() - days * 864e5, b = Date.now() + 36e5;
-    if (!custom && days === 0) { a = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate(), 0, 0, 0, 0).getTime(); b = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate(), 23, 59, 59, 999).getTime(); }
+    if (!custom && days === 0) { a = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate() + dayOffset, 0, 0, 0, 0).getTime(); b = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate() + dayOffset, 23, 59, 59, 999).getTime(); }
     if (custom) { a = new Date($("d1").value + "T00:00:00").getTime(); b = new Date($("d2").value + "T23:59:59").getTime(); }
     const snap = await getDocs(query(collection(db, "readings"), where("ts", ">=", Timestamp.fromMillis(a)), where("ts", "<=", Timestamp.fromMillis(b)), orderBy("ts")));
     rows = snap.docs.map(d => d.data());
@@ -83,8 +89,13 @@ async function load() {
   render();
 }
 
+const dayDate = off => { const d = new Date(); d.setDate(d.getDate() + off); return d; };
 function render() {
-  seg($("range"), [[0,"오늘"],[7,"7일"],[30,"30일"],[365,"1년"]], custom ? null : days, k => { days = k; custom = false; $("d1").value = $("d2").value = ""; load(); });
+  const dayMode = days === 0 && !custom, lbl = $("daylbl"), nxt = $("next"), dd = dayDate(dayOffset);
+  lbl.textContent = !dayMode ? "오늘 보기" : dayOffset === 0 ? `오늘 ${dd.getMonth()+1}/${dd.getDate()}` : `${dd.getMonth()+1}/${dd.getDate()} (${"일월화수목금토"[dd.getDay()]})`;
+  lbl.classList.toggle("today", dayMode && dayOffset === 0);
+  nxt.disabled = !dayMode || dayOffset >= 0;
+  seg($("range"), [[0,"오늘"],[7,"7일"],[30,"30일"],[365,"1년"]], dayMode && dayOffset === 0 ? days : null, k => { days = k; custom = false; dayOffset = 0; $("d1").value = $("d2").value = ""; load(); });
   seg($("metric"), [["t","온도"],["h","습도"]], metric, k => metric = k);
   const last = latest; if (!last) return;
   const w = last.weather, keys = Object.keys(last.devices).sort(), lt = last.ts.toDate();
@@ -110,19 +121,23 @@ function render() {
     plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${c.dataset.label}  ${c.parsed.y}${u}` } } },
     scales: { x: { ticks: { color: css("--mute"), maxTicksLimit: 8 }, grid: { display: false } }, y: { ticks: { color: css("--mute"), callback: v => v + u }, grid: { color: css("--line") } } } } });
   const st = s => { const v = s.v.filter(x => x != null); return v.length ? [Math.min(...v), Math.max(...v), v.reduce((a, b) => a + b, 0) / v.length] : null; };
-  $("stats").innerHTML = `<table><tr><th>${metric === "t" ? "온도" : "습도"} (선택 기간)</th><th>최저</th><th>최고</th><th>평균</th></tr>` + series.map(s => { const x = st(s);
+  $("stats").innerHTML = `<table><tr><th>${metric === "t" ? "온도" : "습도"} (${dayMode ? `${dd.getMonth()+1}/${dd.getDate()}` : "선택 기간"})</th><th>최저</th><th>최고</th><th>평균</th></tr>` + series.map(s => { const x = st(s);
     return `<tr><td>${s.n}</td>${x ? x.map(n => `<td>${n.toFixed(1)}${u}</td>`).join("") : "<td>-</td><td>-</td><td>-</td>"}</tr>`; }).join("") + "</table>";
   const cell = v => v == null ? "-" : (metric === "t" ? Number(v).toFixed(1) : Math.round(v)) + u;
   $("records").innerHTML = `<table><tr><th>시각</th>${shown.map(k => `<th>${fixName(last.devices[k].name)}</th>`).join("")}<th>창원 외부</th></tr>`
     + [...rows].reverse().map(r => `<tr><td>${fmt(r.ts)}</td>${shown.map(k => `<td>${cell(r.devices?.[k]?.[metric])}</td>`).join("")}<td>${cell(r.weather?.[metric])}</td></tr>`).join("") + `</table>`;
 }
 
+const showDay = off => { days = 0; custom = false; dayOffset = Math.min(0, off); $("d1").value = $("d2").value = ""; load(); };
+$("prev").onclick = () => showDay(days === 0 && !custom ? dayOffset - 1 : -1);
+$("next").onclick = () => { if (dayOffset < 0) showDay(dayOffset + 1); };
+$("daylbl").onclick = () => { if (days === 0 && !custom && dayOffset === 0) return; showDay(0); };
 $("csv").onclick = () => { if (!rows.length || !latest) return; const ks = Object.keys(latest.devices).sort(), nm = k => fixName(latest.devices[k].name);
   const head = ["시각", ...ks.flatMap(k => [nm(k) + " 온도", nm(k) + " 습도"]), "창원 온도", "창원 습도"];
   const body = rows.map(r => [fmt(r.ts), ...ks.flatMap(k => [r.devices?.[k]?.t ?? "", r.devices?.[k]?.h ?? ""]), r.weather?.t ?? "", r.weather?.h ?? ""]);
   const csv = [head, ...body].map(l => l.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" })); a.download = "온습도기록.csv"; a.click(); };
-const dch = () => { if ($("d1").value && $("d2").value) { custom = true; load(); } }; $("d1").onchange = $("d2").onchange = dch;
+const dch = () => { if ($("d1").value && $("d2").value) { custom = true; dayOffset = 0; load(); } }; $("d1").onchange = $("d2").onchange = dch;
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
 load();
 </script></main></body></html>
