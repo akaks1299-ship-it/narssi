@@ -34,6 +34,8 @@ main{max-width:980px;margin:0 auto;padding:20px 16px 40px}
 .box{background:var(--surface);border-radius:16px;padding:14px 10px 10px;height:min(62vh,460px)}
 table{width:100%;border-collapse:collapse;margin-top:16px;font-size:14px}
 th,td{padding:9px 6px;text-align:right;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--mute);font-weight:500}
+.tbl-wrap{overflow-x:auto}.tbl-wrap th,.tbl-wrap td{white-space:nowrap}
+#records table{margin-top:16px}
 #msg{color:#c2760a;padding:6px 4px;font-size:14px}
 button:focus-visible,.room:focus-visible{outline:2px solid var(--out);outline-offset:2px}
 </style></head><body><main>
@@ -44,6 +46,7 @@ button:focus-visible,.room:focus-visible{outline:2px solid var(--out);outline-of
 <div class="tools"><input type="date" id="d1" aria-label="시작일"> ~ <input type="date" id="d2" aria-label="종료일"><button class="tool" id="csv">CSV 저장</button></div>
 <div class="box"><canvas id="c"></canvas></div>
 <div id="stats"></div>
+<div id="records" class="tbl-wrap"></div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
@@ -52,8 +55,11 @@ import { firebaseConfig } from "./config.js";
 
 const $ = id => document.getElementById(id), msg = t => $("msg").textContent = t, P = n => String(n).padStart(2, "0");
 let db; try { db = getFirestore(initializeApp(firebaseConfig)); } catch (e) { msg("Firebase 설정 오류: config.js를 채워주세요"); }
-let days = 1, custom = false, metric = "t", rows = [], latest = null, chart; const hidden = new Set();
+let days = 0, custom = false, metric = "t", rows = [], latest = null, chart; const hidden = new Set();
 const COLORS = ["#e4572e","#f3a712","#29a587","#7b61c4","#d6457f"], css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const COLOR_MAP = { d0: "#e4572e", d1: "#f3a712", d2: "#29a587", d3: "#7b61c4", d4: "#d6457f" };
+const colorOf = (k, i) => COLOR_MAP[k] ?? COLORS[i % 5];
+const fixName = n => n === "III 실외" ? "II 2층 거실" : n === "II 2층 거실" ? "III 실외" : n;
 const dew = (t, h) => { const g = Math.log(h / 100) + 17.62 * t / (243.12 + t); return 243.12 * g / (17.62 - g); };
 const fmt = ts => { const t = ts.toDate(); return `${t.getFullYear()}-${P(t.getMonth()+1)}-${P(t.getDate())} ${P(t.getHours())}:00`; };
 
@@ -65,7 +71,9 @@ async function load() {
   try {
     const ls = await getDocs(query(collection(db, "readings"), orderBy("ts", "desc"), limit(1)));
     latest = ls.empty ? null : ls.docs[0].data();
+    const nd = new Date();
     let a = Date.now() - days * 864e5, b = Date.now() + 36e5;
+    if (!custom && days === 0) { a = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate(), 0, 0, 0, 0).getTime(); b = new Date(nd.getFullYear(), nd.getMonth(), nd.getDate(), 23, 59, 59, 999).getTime(); }
     if (custom) { a = new Date($("d1").value + "T00:00:00").getTime(); b = new Date($("d2").value + "T23:59:59").getTime(); }
     const snap = await getDocs(query(collection(db, "readings"), where("ts", ">=", Timestamp.fromMillis(a)), where("ts", "<=", Timestamp.fromMillis(b)), orderBy("ts")));
     rows = snap.docs.map(d => d.data());
@@ -76,24 +84,25 @@ async function load() {
 }
 
 function render() {
-  seg($("range"), [[1,"24시간"],[7,"7일"],[30,"30일"],[365,"1년"]], custom ? null : days, k => { days = k; custom = false; $("d1").value = $("d2").value = ""; load(); });
+  seg($("range"), [[0,"오늘"],[7,"7일"],[30,"30일"],[365,"1년"]], custom ? null : days, k => { days = k; custom = false; $("d1").value = $("d2").value = ""; load(); });
   seg($("metric"), [["t","온도"],["h","습도"]], metric, k => metric = k);
   const last = latest; if (!last) return;
-  const w = last.weather, keys = Object.keys(last.devices), lt = last.ts.toDate();
+  const w = last.weather, keys = Object.keys(last.devices).sort(), lt = last.ts.toDate();
   $("ot").innerHTML = w.t.toFixed(1) + "<sup>°</sup>"; $("oh").textContent = w.h + "%"; $("upd").textContent = `${lt.getMonth()+1}/${lt.getDate()} ${lt.getHours()}시 기록`;
   $("rooms").innerHTML = keys.map((k, i) => { const d = last.devices[k], dt = d.t == null ? null : d.t - w.t, c = [];
     if (dt == null) c.push(`<span class="chip w">값 없음 · 오프라인?</span>`); else c.push(`<span class="chip">바깥보다 ${dt >= 0 ? "+" : ""}${dt.toFixed(1)}°</span>`);
     if (d.t != null && d.h != null) { const dp = dew(d.t, d.h); c.push(`<span>이슬점 ${dp.toFixed(1)}°</span>`); if (dp > w.t && dt > 3) c.push(`<span class="chip w">결로 주의</span>`); }
     if (d.h != null && d.h >= 70) c.push(`<span class="chip w">습도 높음</span>`);
     if (d.b != null) c.push(`<span class="${d.b <= 20 ? "chip w" : ""}">🔋 ${d.b}%</span>`);
-    return `<div class="room ${hidden.has(k) ? "off" : ""}" data-k="${k}" tabindex="0"><i style="background:${COLORS[i % 5]}"></i><span class="nm">${d.name}</span>
+    return `<div class="room ${hidden.has(k) ? "off" : ""}" data-k="${k}" tabindex="0"><i style="background:${colorOf(k, i)}"></i><span class="nm">${fixName(d.name)}</span>
     <span class="t">${d.t == null ? "-" : d.t.toFixed(1) + "°"}</span><span class="h">${d.h ?? "-"}%</span><span class="d">${c.join("")}</span></div>`; }).join("");
   document.querySelectorAll(".room").forEach(el => { const f = () => { const k = el.dataset.k; hidden.has(k) ? hidden.delete(k) : hidden.add(k); render(); };
     el.onclick = f; el.onkeydown = e => (e.key === "Enter" || e.key === " ") && f(); });
-  if (!rows.length) { chart?.destroy(); chart = null; $("stats").innerHTML = ""; return; }
+  if (!rows.length) { chart?.destroy(); chart = null; $("stats").innerHTML = ""; $("records").innerHTML = ""; return; }
   const span = (rows[rows.length-1].ts.toMillis() - rows[0].ts.toMillis()) / 864e5, few = rows.length <= 48 ? 3 : 0, u = metric === "t" ? "°" : "%";
   const labels = rows.map(r => { const t = r.ts.toDate(); return span <= 1.5 ? t.getHours() + "시" : `${t.getMonth()+1}/${t.getDate()}`; });
-  const series = keys.filter(k => !hidden.has(k)).map(k => ({ n: last.devices[k].name, c: COLORS[keys.indexOf(k) % 5], v: rows.map(r => r.devices?.[k]?.[metric] ?? null), dash: false }));
+  const shown = keys.filter(k => !hidden.has(k));
+  const series = shown.map(k => ({ n: fixName(last.devices[k].name), c: colorOf(k, keys.indexOf(k)), v: rows.map(r => r.devices?.[k]?.[metric] ?? null), dash: false }));
   series.push({ n: "창원 외부", c: css("--out"), v: rows.map(r => r.weather?.[metric] ?? null), dash: true });
   chart?.destroy();
   chart = new Chart($("c"), { type: "line", data: { labels, datasets: series.map(s => ({ label: s.n, data: s.v, borderColor: s.c, backgroundColor: s.c, borderWidth: s.dash ? 2.5 : 2,
@@ -103,9 +112,12 @@ function render() {
   const st = s => { const v = s.v.filter(x => x != null); return v.length ? [Math.min(...v), Math.max(...v), v.reduce((a, b) => a + b, 0) / v.length] : null; };
   $("stats").innerHTML = `<table><tr><th>${metric === "t" ? "온도" : "습도"} (선택 기간)</th><th>최저</th><th>최고</th><th>평균</th></tr>` + series.map(s => { const x = st(s);
     return `<tr><td>${s.n}</td>${x ? x.map(n => `<td>${n.toFixed(1)}${u}</td>`).join("") : "<td>-</td><td>-</td><td>-</td>"}</tr>`; }).join("") + "</table>";
+  const cell = v => v == null ? "-" : (metric === "t" ? Number(v).toFixed(1) : Math.round(v)) + u;
+  $("records").innerHTML = `<table><tr><th>시각</th>${shown.map(k => `<th>${fixName(last.devices[k].name)}</th>`).join("")}<th>창원 외부</th></tr>`
+    + [...rows].reverse().map(r => `<tr><td>${fmt(r.ts)}</td>${shown.map(k => `<td>${cell(r.devices?.[k]?.[metric])}</td>`).join("")}<td>${cell(r.weather?.[metric])}</td></tr>`).join("") + `</table>`;
 }
 
-$("csv").onclick = () => { if (!rows.length || !latest) return; const ks = Object.keys(latest.devices), nm = k => latest.devices[k].name;
+$("csv").onclick = () => { if (!rows.length || !latest) return; const ks = Object.keys(latest.devices).sort(), nm = k => fixName(latest.devices[k].name);
   const head = ["시각", ...ks.flatMap(k => [nm(k) + " 온도", nm(k) + " 습도"]), "창원 온도", "창원 습도"];
   const body = rows.map(r => [fmt(r.ts), ...ks.flatMap(k => [r.devices?.[k]?.t ?? "", r.devices?.[k]?.h ?? ""]), r.weather?.t ?? "", r.weather?.h ?? ""]);
   const csv = [head, ...body].map(l => l.map(v => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\r\n");
