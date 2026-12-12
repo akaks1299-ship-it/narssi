@@ -120,7 +120,7 @@ function render() {
   chart?.destroy();
   chart = new Chart($("c"), { type: "line", data: { labels, datasets: series.map(s => ({ label: s.n, data: s.v, borderColor: s.c, backgroundColor: s.c, borderWidth: s.dash ? 2.5 : 2,
     borderDash: s.dash ? [6,5] : [], tension: .35, pointRadius: few, spanGaps: true })) }, options: { maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
-    plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => `${c.dataset.label}  ${c.parsed.y}${u}` } } },
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
     scales: { x: { ticks: { color: css("--mute"), maxTicksLimit: 8 }, grid: { display: false } }, y: { ticks: { color: css("--mute"), callback: v => v + u }, grid: { color: css("--line") } } } } });
   const st = s => { const v = s.v.filter(x => x != null); return v.length ? [Math.min(...v), Math.max(...v), v.reduce((a, b) => a + b, 0) / v.length] : null; };
   $("stats").innerHTML = `<table><tr><th>${metric === "t" ? "온도" : "습도"} (${dayMode ? `${dd.getMonth()+1}/${dd.getDate()}` : "선택 기간"})</th><th>최저</th><th>최고</th><th>평균</th></tr>` + series.map(s => { const x = st(s);
